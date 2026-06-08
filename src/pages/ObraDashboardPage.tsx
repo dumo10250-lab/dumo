@@ -161,13 +161,19 @@ export function ObraDashboardPage() {
         open={modalOpen}
         onClose={() => setModalOpen(false)}
         obraLabel={obraNome}
-        onSubmit={({ expense_date, amount_cents, category_code }) => {
-          addExpense({
+        onSubmit={async ({ expense_date, amount_cents, category_code }) => {
+          const result = await addExpense({
             obra_id: obraId,
             expense_date,
             amount_cents,
             category_code,
           })
+
+          if (result.error) {
+            showToast(`Não foi possível salvar: ${result.error}`)
+            return
+          }
+
           showToast(
             `Despesa de ${formatBRLFromCents(amount_cents)} registrada em ${obraNome}.`,
           )

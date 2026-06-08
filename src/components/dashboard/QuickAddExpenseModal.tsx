@@ -24,7 +24,7 @@ export interface QuickAddExpenseModalProps {
     expense_date: string
     amount_cents: number
     category_code: ExpenseCategoryCode
-  }) => void
+  }) => void | Promise<void>
 }
 
 const QUICK_ADD_PERIOD_KEY = 'dumo-quick-add-expense-month'

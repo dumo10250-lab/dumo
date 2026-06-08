@@ -20,6 +20,8 @@ type DbExpenseRow = {
   expense_date: string
 }
 
+type MutationResult = { error: string | null }
+
 function normalizeExpense(row: DbExpenseRow): DemoExpense {
   const obra_id =
     typeof row.obra_id === 'string' && isObraId(row.obra_id)
@@ -34,15 +36,31 @@ function normalizeExpense(row: DbExpenseRow): DemoExpense {
   }
 }
 
+function translateDbError(message: string): string {
+  const normalized = message.toLowerCase()
+
+  if (normalized.includes('permission denied')) {
+    return 'Sem permissão no banco de dados. Confira as políticas RLS no Supabase.'
+  }
+  if (normalized.includes('row-level security')) {
+    return 'Política de segurança bloqueou a operação. Verifique o user_id e as policies.'
+  }
+  if (normalized.includes('category_id')) {
+    return 'A tabela exige category_id. Rode o SQL de correção no Supabase.'
+  }
+
+  return message
+}
+
 type ExpensesContextValue = {
   expenses: DemoExpense[]
   isLoading: boolean
-  addExpense: (row: Omit<DemoExpense, 'id'>) => void
+  addExpense: (row: Omit<DemoExpense, 'id'>) => Promise<MutationResult>
   updateExpense: (
     id: string,
     patch: Partial<Omit<DemoExpense, 'id'>>,
-  ) => void
-  removeExpense: (id: string) => void
+  ) => Promise<MutationResult>
+  removeExpense: (id: string) => Promise<MutationResult>
 }
 
 const ExpensesContext = createContext<ExpensesContextValue | null>(null)
@@ -67,6 +85,12 @@ export function ExpensesProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth()
   const [expenses, setExpenses] = useState<DemoExpense[]>([])
   const [isLoading, setIsLoading] = useState(true)
+
+  const reloadExpenses = useCallback(async () => {
+    const rows = await fetchExpenses()
+    setExpenses(rows)
+    return rows
+  }, [])
 
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) {
@@ -97,81 +121,77 @@ export function ExpensesProvider({ children }: { children: ReactNode }) {
   }, [user?.id])
 
   const addExpense = useCallback(
-    (row: Omit<DemoExpense, 'id'>) => {
-      if (!supabase || !user) return
+    async (row: Omit<DemoExpense, 'id'>): Promise<MutationResult> => {
+      if (!supabase || !user) {
+        return { error: 'Usuário não autenticado.' }
+      }
 
-      const optimisticId = crypto.randomUUID()
-      const optimistic: DemoExpense = { id: optimisticId, ...row }
+      const { error } = await supabase.from('expenses').insert({
+        user_id: user.id,
+        obra_id: row.obra_id,
+        category_code: row.category_code,
+        amount_cents: row.amount_cents,
+        expense_date: row.expense_date,
+      })
 
-      setExpenses((prev) => [optimistic, ...prev])
+      if (error) {
+        console.error('Erro ao salvar despesa:', error.message)
+        return { error: translateDbError(error.message) }
+      }
 
-      void (async () => {
-        const { data, error } = await supabase
-          .from('expenses')
-          .insert({
-            user_id: user.id,
-            obra_id: row.obra_id,
-            category_code: row.category_code,
-            amount_cents: row.amount_cents,
-            expense_date: row.expense_date,
-          })
-          .select('id, obra_id, category_code, amount_cents, expense_date')
-          .single()
-
-        if (error) {
-          console.error('Erro ao salvar despesa:', error.message)
-          setExpenses((prev) => prev.filter((e) => e.id !== optimisticId))
-          return
-        }
-
-        const saved = normalizeExpense(data as DbExpenseRow)
-        setExpenses((prev) =>
-          prev.map((e) => (e.id === optimisticId ? saved : e)),
-        )
-      })()
+      await reloadExpenses()
+      return { error: null }
     },
-    [user],
+    [user, reloadExpenses],
   )
 
   const updateExpense = useCallback(
-    (id: string, patch: Partial<Omit<DemoExpense, 'id'>>) => {
-      if (!supabase) return
+    async (
+      id: string,
+      patch: Partial<Omit<DemoExpense, 'id'>>,
+    ): Promise<MutationResult> => {
+      if (!supabase) {
+        return { error: 'Supabase não configurado.' }
+      }
+
+      const { error } = await supabase
+        .from('expenses')
+        .update(patch)
+        .eq('id', id)
+
+      if (error) {
+        console.error('Erro ao atualizar despesa:', error.message)
+        await reloadExpenses()
+        return { error: translateDbError(error.message) }
+      }
 
       setExpenses((prev) =>
         prev.map((e) => (e.id === id ? { ...e, ...patch } : e)),
       )
-
-      void (async () => {
-        const { error } = await supabase
-          .from('expenses')
-          .update(patch)
-          .eq('id', id)
-
-        if (error) {
-          console.error('Erro ao atualizar despesa:', error.message)
-          const rows = await fetchExpenses()
-          setExpenses(rows)
-        }
-      })()
+      return { error: null }
     },
-    [],
+    [reloadExpenses],
   )
 
-  const removeExpense = useCallback((id: string) => {
-    if (!supabase) return
+  const removeExpense = useCallback(
+    async (id: string): Promise<MutationResult> => {
+      if (!supabase) {
+        return { error: 'Supabase não configurado.' }
+      }
 
-    setExpenses((prev) => prev.filter((e) => e.id !== id))
-
-    void (async () => {
       const { error } = await supabase.from('expenses').delete().eq('id', id)
 
       if (error) {
         console.error('Erro ao excluir despesa:', error.message)
-        const rows = await fetchExpenses()
-        setExpenses(rows)
+        await reloadExpenses()
+        return { error: translateDbError(error.message) }
       }
-    })()
-  }, [])
+
+      setExpenses((prev) => prev.filter((e) => e.id !== id))
+      return { error: null }
+    },
+    [reloadExpenses],
+  )
 
   return (
     <ExpensesContext.Provider

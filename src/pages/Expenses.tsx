@@ -177,17 +177,17 @@ export function Expenses() {
     setEditingId(null)
   }
 
-  function saveEdit() {
+  async function saveEdit() {
     if (!editingId) return
     const cents = centsFromAmountText(editAmount)
     if (cents === null || cents <= 0) return
-    updateExpense(editingId, {
+    const result = await updateExpense(editingId, {
       expense_date: editDate,
       amount_cents: cents,
       category_code: editCategory,
       obra_id: editObra,
     })
-    setEditingId(null)
+    if (!result.error) setEditingId(null)
   }
 
   const deleteTarget = deleteId
@@ -602,8 +602,8 @@ export function Expenses() {
         cancelLabel="Cancelar"
         variant="danger"
         onCancel={() => setDeleteId(null)}
-        onConfirm={() => {
-          if (deleteId) removeExpense(deleteId)
+        onConfirm={async () => {
+          if (deleteId) await removeExpense(deleteId)
           setDeleteId(null)
         }}
       />
